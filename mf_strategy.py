@@ -55,11 +55,30 @@ DEFAULT_CATEGORIES = {
 # Fund list
 # --------------------------------------------------------------------------
 def parse_amfi(text):
-    """Parse AMFI NAVAll.txt into Code, Name, FundHouse, Category, Sleeve, Plan, NAV, NAVDate."""
+    """Parse AMFI NAVAll.txt into Code, Name, FundHouse, Category, Sleeve, Plan, Option, NAV, NAVDate.
+    Handles both layouts: the old 6-column one (plan/option only inside the scheme name) and the newer one
+    with separate 'Plan' and 'Option' columns. Column positions are read from the header line."""
+    cols = {"code": 0, "name": 3, "nav": 4, "date": 5, "plan": None, "option": None}
     rows, cat_full, house = [], "", ""
     for line in text.splitlines():
         line = line.strip()
-        if not line or line.startswith("Scheme Code"):
+        if not line:
+            continue
+        if line.lower().startswith("scheme code"):
+            hdr = [h.strip().lower() for h in line.split(";")]
+            for i, h in enumerate(hdr):
+                if h.startswith("scheme code"):
+                    cols["code"] = i
+                elif h.startswith("scheme name"):
+                    cols["name"] = i
+                elif h == "plan":
+                    cols["plan"] = i
+                elif h == "option":
+                    cols["option"] = i
+                elif h.startswith("net asset value"):
+                    cols["nav"] = i
+                elif h == "date":
+                    cols["date"] = i
             continue
         if ";" not in line:
             m = re.match(r".*Schemes\s*\((.+)\)\s*$", line)
@@ -68,23 +87,28 @@ def parse_amfi(text):
             else:
                 house = line
             continue
-        parts = line.split(";")
-        if len(parts) < 6:
+        parts = [x.strip() for x in line.split(";")]
+        if len(parts) <= max(v for v in cols.values() if v is not None):
             continue
-        code, name, nav, date = parts[0].strip(), parts[3].strip(), parts[4].strip(), parts[5].strip()
         typ, _, cat = cat_full.partition(" - ")
         typ = typ.strip()
         sleeve = ("Equity" if typ.startswith("Equity") else "Hybrid" if typ.startswith("Hybrid")
                   else "Debt" if typ.startswith("Debt") else "Other")
-        rows.append({"Code": code, "Name": name, "FundHouse": house, "Category": (cat or typ).strip(),
-                     "Sleeve": sleeve, "NAV": pd.to_numeric(nav, errors="coerce"), "NAVDate": date})
+        rows.append({"Code": parts[cols["code"]], "Name": parts[cols["name"]], "FundHouse": house,
+                     "Category": (cat or typ).strip(), "Sleeve": sleeve,
+                     "PlanRaw": parts[cols["plan"]] if cols["plan"] is not None else "",
+                     "OptionRaw": parts[cols["option"]] if cols["option"] is not None else "",
+                     "NAV": pd.to_numeric(parts[cols["nav"]], errors="coerce"), "NAVDate": parts[cols["date"]]})
     df = pd.DataFrame(rows)
     if df.empty:
         return df
+    plan_txt = (df.PlanRaw.fillna("") + " " + df.Name).str.lower()
+    opt_txt = (df.OptionRaw.fillna("") + " " + df.Name).str.lower()
+    df["Plan"] = np.where(plan_txt.str.contains("direct"), "Direct", "Regular")
+    df["Option"] = np.where(opt_txt.str.contains("idcw|dividend|bonus|payout|reinvest"), "IDCW",
+                            np.where(opt_txt.str.contains("growth"), "Growth", "Other"))
+    df = df.drop(columns=["PlanRaw", "OptionRaw"])
     low = df.Name.str.lower()
-    df["Plan"] = np.where(low.str.contains("direct"), "Direct", "Regular")
-    df["Option"] = np.where(low.str.contains("idcw|dividend|bonus|payout|reinvest"), "IDCW",
-                            np.where(low.str.contains("growth"), "Growth", "Other"))
     df = df[~low.str.contains("segregated|unclaimed|fixed term|fmp|interval|close ended|series")]
     return df.reset_index(drop=True)
 
