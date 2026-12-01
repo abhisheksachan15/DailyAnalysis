@@ -391,6 +391,11 @@ if view == "🏦 MF strategy":
         st.error(f"Could not load the AMFI fund list: {e}")
         st.stop()
     mf_dg = mfs.direct_growth(mf_all)
+    with st.expander(f"Fund list: {len(mf_all):,} schemes from AMFI · {len(mf_dg):,} Direct-Growth plans"):
+        st.dataframe(mf_dg.groupby(["Sleeve", "Category"]).size().rename("Funds").reset_index(),
+                     width='stretch', hide_index=True, height=300)
+    if mf_dg.empty:
+        st.error("The AMFI fund list has no Direct-Growth plans - click 🔄 Refresh fund list below.")
     cats_by_sleeve = {sl: sorted(mf_dg[mf_dg.Sleeve == sl].Category.unique()) for sl in ("Equity", "Hybrid", "Debt")}
 
     # ---------------- Investment details (mirrors the Momentify MF form)
@@ -467,8 +472,11 @@ if view == "🏦 MF strategy":
                           entry_condition=entry, use_rs=use_rs, rs_rule=rs_rule, unique_category=uniq,
                           min_history_days=int(min_hist * 252), cost_bps=float(cost), name=mf_name)
 
-    universe = mf_dg[mf_dg.apply(lambda r: r.Sleeve in sleeves and sleeves[r.Sleeve][0] > 0
-                                 and r.Category in sleeves[r.Sleeve][2], axis=1)]
+    mask = pd.Series(False, index=mf_dg.index)
+    for sl_, (al_, n_, cats_) in sleeves.items():
+        if al_ > 0 and n_ > 0:
+            mask |= (mf_dg.Sleeve == sl_) & mf_dg.Category.isin(cats_)
+    universe = mf_dg[mask]
     b1, b2, b3, b4 = st.columns([1.3, 1.3, 1.3, 2])
     b4.caption(f"Universe: **{len(universe)} funds** in the chosen categories. First NAV download takes a few "
                "minutes (about 1 second per 8 funds); after that it loads from the saved file.")
@@ -478,7 +486,9 @@ if view == "🏦 MF strategy":
         get_mf_list.clear()
         st.rerun()
     run_mf = b1.button("▶ Run MF backtest", type="primary", width='stretch', disabled=universe.empty)
-    if run_mf or refresh_nav:
+    if universe.empty:
+        st.warning("No funds selected: give at least one sleeve an allocation %, a number of schemes and categories.")
+    if (run_mf or refresh_nav) and not universe.empty:
         bar = st.progress(0.0, text="Downloading NAV history...")
         try:
             nav = mfs.load_navs(universe.Code, refresh=refresh_nav,

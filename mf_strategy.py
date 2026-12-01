@@ -29,6 +29,9 @@ import pandas as pd
 import us_etf_momentum as eng
 
 AMFI_URL = "https://www.amfiindia.com/spages/NAVAll.txt"
+AMFI_URLS = ["https://portal.amfiindia.com/spages/NAVAll.txt",
+             "https://www.amfiindia.com/spages/NAVAll.txt",
+             "https://www.amfiindia.com/spages/NAVAll.txt?t=1"]
 MFAPI_URL = "https://api.mfapi.in/mf/{code}"
 DATA_DIR = "data"
 
@@ -86,26 +89,48 @@ def parse_amfi(text):
     return df.reset_index(drop=True)
 
 
+def _valid_list(df):
+    """A real AMFI list has thousands of schemes, most of them Equity/Hybrid/Debt."""
+    if df is None or df.empty or "Sleeve" not in df:
+        return False
+    core = df[df.Sleeve.isin(["Equity", "Hybrid", "Debt"])]
+    return len(core) >= 500 and len(direct_growth(df)) >= 100
+
+
 def fetch_fund_list(refresh=False, data_dir=None, fetcher=None):
-    """All open-ended schemes (cached to data/amfi_list.csv)."""
+    """All open-ended schemes (cached to data/amfi_list_v2.csv). Tries several AMFI addresses and only
+    accepts a response that really looks like the AMFI NAV file."""
+    import urllib.request
     data_dir = data_dir or DATA_DIR
-    path = os.path.join(data_dir, "amfi_list.csv")
+    path = os.path.join(data_dir, "amfi_list_v2.csv")
     if os.path.exists(path) and not refresh:
-        return pd.read_csv(path, dtype={"Code": str})
-    if fetcher:
-        raw = fetcher(AMFI_URL)
-    else:
-        import urllib.request
-        raw = urllib.request.urlopen(urllib.request.Request(AMFI_URL, headers=eng._UA), timeout=60).read()
-    df = parse_amfi(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw)
-    if df.empty:
-        raise RuntimeError("AMFI fund list came back empty.")
-    os.makedirs(data_dir, exist_ok=True)
-    df.to_csv(path, index=False)
-    return df
+        cached = pd.read_csv(path, dtype={"Code": str})
+        if _valid_list(cached):
+            return cached
+    problems = []
+    for url in AMFI_URLS:
+        try:
+            if fetcher:
+                raw = fetcher(url)
+            else:
+                req = urllib.request.Request(url, headers={**eng._UA, "Accept": "text/plain,*/*"})
+                raw = urllib.request.urlopen(req, timeout=60).read()
+            text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
+            df = parse_amfi(text)
+            if _valid_list(df):
+                os.makedirs(data_dir, exist_ok=True)
+                df.to_csv(path, index=False)
+                return df
+            problems.append(f"{url}: unexpected content ({len(df)} rows parsed; starts with "
+                            f"{text[:120]!r})")
+        except Exception as e:
+            problems.append(f"{url}: {e}")
+    raise RuntimeError("Could not get a valid AMFI fund list. " + " | ".join(problems))
 
 
 def direct_growth(lst):
+    if lst is None or lst.empty or "Plan" not in lst:
+        return pd.DataFrame(columns=["Code", "Name", "FundHouse", "Category", "Sleeve", "NAV", "NAVDate", "Plan", "Option"])
     return lst[(lst.Plan == "Direct") & (lst.Option == "Growth")].reset_index(drop=True)
 
 
