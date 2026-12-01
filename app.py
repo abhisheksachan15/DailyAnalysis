@@ -19,6 +19,7 @@ import streamlit as st
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import us_etf_momentum as eng  # noqa: E402
+import mf_strategy as mfs  # noqa: E402
 
 st.set_page_config(page_title="US ETF Momentum Lab", page_icon="📈", layout="wide")
 
@@ -311,7 +312,7 @@ st.caption(f"Market: **{eng.PROFILES[market]['label']}** · benchmark {eng.bench
            + (" · prices converted to USD" if eng.TO_USD else ""))
 
 view = st.radio("View", ["📊 Backtest", "📈 Sector comparison", "🌍 Global markets", "🇮🇳 India ETF explorer",
-                        "📰 Market news"],
+                        "📰 Market news", "🏦 MF strategy"],
                 horizontal=True,
                 label_visibility="collapsed", key="view")
 
@@ -366,6 +367,324 @@ def end_label_chart(df, base, height, ysuffix, ytitle, fmt, gap_frac, lab, yrang
     if yrange:
         fig.update_yaxes(range=yrange)
     return fig, finals, colors
+
+
+@st.cache_data(show_spinner=False)
+def get_mf_list(token: int):
+    return mfs.fetch_fund_list(refresh=token > 0)
+
+
+@st.cache_data(show_spinner=False)
+def get_mf_bench(token: int):
+    g = eng.load_global(["^CRSLDX", "^NSEI"], refresh=token > 0)
+    return g
+
+
+if view == "🏦 MF strategy":
+    st.subheader("Mutual fund momentum strategy (India)")
+    st.caption("Same idea as the ETF strategy, applied to Indian mutual funds (Direct - Growth plans). Fund list and "
+               "SEBI categories from AMFI; daily NAV history from mfapi.in. Independent of the left panel.")
+    try:
+        with st.spinner("Loading the AMFI fund list..."):
+            mf_all = get_mf_list(st.session_state.get("mf_list_tok", 0))
+    except Exception as e:
+        st.error(f"Could not load the AMFI fund list: {e}")
+        st.stop()
+    mf_dg = mfs.direct_growth(mf_all)
+    cats_by_sleeve = {sl: sorted(mf_dg[mf_dg.Sleeve == sl].Category.unique()) for sl in ("Equity", "Hybrid", "Debt")}
+
+    # ---------------- Investment details (mirrors the Momentify MF form)
+    st.markdown("#### Investment details")
+    r1 = st.columns([2.2, 2.2])
+    mf_name = r1[0].text_input("Strategy name", value="MF Strategy", key="mf_name")
+    risk = r1[1].radio("Risk type", ["Aggressive", "Moderate", "Conservative", "Custom"], horizontal=True,
+                       key="mf_risk")
+    r2 = st.columns(4)
+    mf_cap = r2[0].number_input("Total allocation (₹)", 10_000, 1_000_000_000, 1_000_000, 50_000, key="mf_cap")
+    mf_rank = r2[1].selectbox("Rank criteria", ["Return Percent", "Sharpe Return"], key="mf_rank")
+    mf_recalc = r2[2].selectbox("Re-calculation period", ["Monthly", "Quarterly", "Half-yearly", "Yearly"],
+                                index=1, key="mf_recalc")
+    mf_dom = r2[3].number_input("Day of month", 1, 28, 1, key="mf_dom")
+    preset = mfs.RISK_PRESETS.get(risk)
+    sl_cols = st.columns(3)
+    sleeves = {}
+    for col, sl in zip(sl_cols, ("Equity", "Hybrid", "Debt")):
+        with col:
+            st.markdown(f"**{sl}**")
+            a1, a2 = st.columns(2)
+            d_alloc, d_n = preset[sl] if preset else (0, 0)
+            alloc = a1.number_input("Allocation %", 0, 100, d_alloc, 5, key=f"mf_alloc_{sl}_{risk}",
+                                    disabled=preset is not None)
+            n = a2.number_input("No. of schemes", 0, 15, d_n, 1, key=f"mf_n_{sl}_{risk}",
+                                disabled=preset is not None)
+            dflt = [c_ for c_ in mfs.DEFAULT_CATEGORIES[sl] if c_ in cats_by_sleeve[sl]] or cats_by_sleeve[sl]
+            cats = st.multiselect("Categories", cats_by_sleeve[sl], default=dflt, key=f"mf_cats_{sl}",
+                                  help="SEBI categories this sleeve can pick from.")
+            sleeves[sl] = (alloc, n, tuple(cats))
+    tot = sum(v[0] for v in sleeves.values())
+    u1, u2 = st.columns([1, 3])
+    uniq = u1.checkbox("Unique category", value=False, key="mf_uniq",
+                       help="At most one fund per SEBI category (e.g. only one Small Cap fund).")
+    if tot != 100:
+        u2.warning(f"Allocations add up to {tot}% - the rest stays in cash.")
+
+    # ---------------- Strategy details
+    st.markdown("#### Strategy details")
+    d1, d2, d3 = st.columns(3)
+    with d1:
+        st.caption("Period in days / weight")
+        per, wts = [], []
+        for i, (p_, w_, on) in enumerate([(252, 1, True), (60, 1, True), (90, 1, False), (126, 1, False)]):
+            c0, c1, c2 = st.columns([0.6, 1.2, 1])
+            use = c0.checkbox(" ", value=on, key=f"mf_use{i}", label_visibility="collapsed")
+            pv = c1.number_input("Days", 5, 1260, p_, key=f"mf_p{i}", label_visibility="collapsed")
+            wv = c2.number_input("Wt", 0.0, 10.0, float(w_), 0.5, key=f"mf_w{i}", label_visibility="collapsed")
+            if use and wv > 0:
+                per.append(int(pv))
+                wts.append(float(wv))
+    with d2:
+        use_ret = st.checkbox("Within X% of 52-week high (retracement)", value=True, key="mf_useret")
+        ret = st.slider("Retracement limit %", 5, 80, 50, key="mf_ret", disabled=not use_ret)
+        entry = st.selectbox("Entry condition", list(eng.ENTRY_CONDITIONS),
+                             index=list(eng.ENTRY_CONDITIONS).index("Close above 200 EMA"), key="mf_entry",
+                             help="Applied to each fund's NAV, e.g. NAV above its 200-day EMA.")
+    with d3:
+        use_rs = st.checkbox("Relative strength vs Nifty 500", value=False, key="mf_rs")
+        rs_rule = st.selectbox("RS rule", list(eng.RS_RULES), key="mf_rsrule", disabled=not use_rs)
+        min_hist = st.number_input("Minimum history (years)", 0.0, 10.0, 1.0, 0.5, key="mf_hist")
+        cost = st.number_input("Switch cost per side (bps)", 0.0, 200.0, 0.0, 5.0, key="mf_cost",
+                               help="Mutual funds have no brokerage; use this for exit load or slippage.")
+    w1, w2 = st.columns(2)
+    mf_start = w1.date_input("Backtest start", value=date(2016, 1, 1), key="mf_start")
+    mf_end = w2.date_input("Backtest end", value=date.today(), key="mf_end")
+    st.caption("AUM and minimum-investment filters from Momentify are not available in free data and are not applied. "
+               "Funds are Direct - Growth plans only.")
+
+    cfg_mf = mfs.MFConfig(start=str(mf_start), end=str(mf_end), capital=float(mf_cap), sleeves=sleeves,
+                          rank_criteria="sharpe" if mf_rank.startswith("Sharpe") else "return",
+                          periods=tuple(per) or (252,), weights=tuple(wts) or (1,), recalc=mf_recalc,
+                          day_of_month=int(mf_dom), retracement=ret / 100 if use_ret else None,
+                          entry_condition=entry, use_rs=use_rs, rs_rule=rs_rule, unique_category=uniq,
+                          min_history_days=int(min_hist * 252), cost_bps=float(cost), name=mf_name)
+
+    universe = mf_dg[mf_dg.apply(lambda r: r.Sleeve in sleeves and sleeves[r.Sleeve][0] > 0
+                                 and r.Category in sleeves[r.Sleeve][2], axis=1)]
+    b1, b2, b3, b4 = st.columns([1.3, 1.3, 1.3, 2])
+    b4.caption(f"Universe: **{len(universe)} funds** in the chosen categories. First NAV download takes a few "
+               "minutes (about 1 second per 8 funds); after that it loads from the saved file.")
+    refresh_nav = b2.button("⚡ Update NAVs", width='stretch', help="Re-download NAV history for the universe.")
+    if b3.button("🔄 Refresh fund list", width='stretch'):
+        st.session_state["mf_list_tok"] = st.session_state.get("mf_list_tok", 0) + 1
+        get_mf_list.clear()
+        st.rerun()
+    run_mf = b1.button("▶ Run MF backtest", type="primary", width='stretch', disabled=universe.empty)
+    if run_mf or refresh_nav:
+        bar = st.progress(0.0, text="Downloading NAV history...")
+        try:
+            nav = mfs.load_navs(universe.Code, refresh=refresh_nav,
+                                progress=lambda i, n: bar.progress(i / n, text=f"NAV history {i}/{n} funds"))
+        except Exception as e:
+            st.error(f"NAV download failed: {e}")
+            st.stop()
+        bar.empty()
+        try:
+            bench = get_mf_bench(0)
+        except Exception:
+            bench = pd.DataFrame()
+        b500 = bench["^CRSLDX"] if "^CRSLDX" in bench else None
+        if run_mf:
+            with st.spinner("Running the MF backtest..."):
+                try:
+                    eqm, trm, logm = mfs.run_mf_backtest(nav, universe, cfg_mf, b500)
+                except Exception as e:
+                    st.error(f"Backtest failed: {e}")
+                    st.stop()
+            st.session_state["mf_result"] = dict(cfg=cfg_mf, eq=eqm, trades=trm, log=logm, nav=nav,
+                                                 meta=universe, bench=bench)
+
+    R = st.session_state.get("mf_result")
+    if not R:
+        st.info("Set the allocation and filters, then click **▶ Run MF backtest**.")
+        st.stop()
+    c_, eqm, trm, logm, navm, metam, bench = (R["cfg"], R["eq"], R["trades"], R["log"], R["nav"], R["meta"],
+                                              R["bench"])
+    name_of = dict(zip(metam.Code, metam.Name))
+    cat_of = dict(zip(metam.Code, metam.Category))
+    sleeve_of = dict(zip(metam.Code, metam.Sleeve))
+    sm = eng.perf_stats(eqm["Equity"])
+    bm = {}
+    for sym, lab in (("^CRSLDX", "NIFTY 500"), ("^NSEI", "NIFTY 50")):
+        if sym in bench:
+            b = bench[sym].reindex(eqm.index).ffill().bfill()
+            bm[f"{lab} buy & hold"] = b / b.iloc[0] * c_.capital
+    bms = {k: eng.perf_stats(v) for k, v in bm.items()}
+    st.divider()
+    st.caption(f"**{c_.name}** · {eqm.index[0].date()} → {eqm.index[-1].date()} · "
+               + " · ".join(f"{k} {v[0]}% / {v[1]} funds" for k, v in c_.sleeves.items() if v[0] > 0)
+               + f" · {c_.recalc} on day {c_.day_of_month} · rank={c_.rank_criteria} {c_.periods}/{c_.weights}"
+               + f" · entry: {c_.entry_condition}" + (f" · within {c_.retracement:.0%} of 52w high" if c_.retracement else "")
+               + (" · unique category" if c_.unique_category else ""))
+    t1, t2, t3, t4, t5, t6 = st.tabs(["Overview", "Returns", "Current portfolio", "🔄 Rebalance changes",
+                                      "Fund rankings", "Trades"])
+    with t1:
+        ref = bms.get("NIFTY 500 buy & hold", {})
+        k = st.columns(5)
+        k[0].metric("CAGR", pct(sm["CAGR"]), f"{(sm['CAGR'] - ref.get('CAGR', np.nan)) * 100:+.2f} pts vs NIFTY 500"
+                    if ref else None)
+        k[1].metric("Max drawdown", pct(sm["MaxDD"]), f"NIFTY 500 {pct(ref.get('MaxDD'))}" if ref else None,
+                    delta_color="off")
+        k[2].metric("Sharpe", f"{sm['Sharpe']:.2f}")
+        k[3].metric("Final value", f"₹{eqm['Equity'].iloc[-1]:,.0f}", f"from ₹{c_.capital:,.0f}", delta_color="off")
+        k[4].metric("Rebalances", len(logm), f"{len(trm)} fund switches" if not trm.empty else None, delta_color="off")
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=eqm.index, y=eqm["Equity"], name="MF strategy", line=dict(color=BLUE, width=2)))
+        for (nm_, ser), col in zip(bm.items(), [GREY, GOLD]):
+            fig.add_trace(go.Scatter(x=ser.index, y=ser, name=nm_, line=dict(color=col, width=1.2)))
+        fig.update_layout(title="Portfolio value", height=420, yaxis_type="log", yaxis_tickprefix="₹",
+                          hovermode="x unified", legend=dict(orientation="h", y=1.08), margin=dict(t=50, b=10))
+        st.plotly_chart(fig, width='stretch')
+        dd = eqm["Equity"] / eqm["Equity"].cummax() - 1
+        fig = go.Figure(go.Scatter(x=dd.index, y=dd * 100, fill="tozeroy", line=dict(color=RED, width=1),
+                                   name="Strategy"))
+        if "NIFTY 500 buy & hold" in bm:
+            b = bm["NIFTY 500 buy & hold"]
+            fig.add_trace(go.Scatter(x=b.index, y=(b / b.cummax() - 1) * 100, name="NIFTY 500",
+                                     line=dict(color=GREY, dash="dot", width=1)))
+        fig.update_layout(title="Drawdown (%)", height=240, yaxis_ticksuffix="%", margin=dict(t=40, b=10),
+                          hovermode="x unified")
+        st.plotly_chart(fig, width='stretch')
+        rows_ = [("MF strategy", sm)] + list(bms.items())
+        st.dataframe(pd.DataFrame({n_: {"CAGR": pct(x["CAGR"]), "Volatility": pct(x["Volatility"]),
+                                        "Sharpe": f"{x['Sharpe']:.2f}", "Max DD": pct(x["MaxDD"]),
+                                        "Calmar": f"{x['Calmar']:.2f}"} for n_, x in rows_}).T, width='stretch')
+        st.caption("NIFTY 500 / NIFTY 50 are index levels without dividends, so they slightly understate the "
+                   "benchmark. Fund NAVs already include all costs (expense ratio) and dividends (Growth plans).")
+    with t2:
+        mt = eng.monthly_table(eqm["Equity"])
+        yr = mt.pop("Year Total")
+        fig = px.imshow(mt, text_auto=".1f", aspect="auto", color_continuous_scale="RdYlGn",
+                        color_continuous_midpoint=0, zmin=-8, zmax=8)
+        fig.update_layout(height=max(300, 26 * len(mt)), coloraxis_showscale=False, margin=dict(t=10))
+        fig.update_yaxes(dtick=1)
+        st.subheader("Monthly returns (%)")
+        st.plotly_chart(fig, width='stretch')
+        yd = pd.DataFrame({"MF strategy": yr})
+        if "NIFTY 500 buy & hold" in bm:
+            yd["NIFTY 500"] = eng.monthly_table(bm["NIFTY 500 buy & hold"])["Year Total"]
+        yl = yd.reset_index().melt(id_vars="Year", var_name="Series", value_name="Return")
+        fig = px.bar(yl, x="Year", y="Return", color="Series", barmode="group",
+                     color_discrete_map={"MF strategy": BLUE, "NIFTY 500": GREY}, title="Yearly returns (%)")
+        fig.update_layout(height=360, yaxis_ticksuffix="%")
+        st.plotly_chart(fig, width='stretch')
+    with t3:
+        last_log = logm[-1] if logm else None
+        st.markdown(f"#### Portfolio after the last re-calculation ({last_log['Date'].date() if last_log else '-'})")
+        held = eqm["Holdings"].iloc[-1].split(",") if eqm["Holdings"].iloc[-1] else []
+        lastnav = navm.ffill().iloc[-1]
+        val = eqm["Equity"].iloc[-1]
+        if held:
+            hold_df = pd.DataFrame({"Fund": [name_of.get(h_, h_) for h_ in held],
+                                    "Sleeve": [sleeve_of.get(h_, "") for h_ in held],
+                                    "Category": [cat_of.get(h_, "") for h_ in held],
+                                    "Latest NAV": [lastnav.get(h_, np.nan) for h_ in held]}, index=held)
+            st.dataframe(hold_df.sort_values("Sleeve"), width='stretch')
+        sc_, el_ = mfs.compute_mf_signals(navm.ffill(), metam, c_, bench["^CRSLDX"] if "^CRSLDX" in bench else None)
+        picks_now = mfs.pick_funds(sc_.iloc[-1], el_.iloc[-1], metam, c_)
+        st.markdown(f"#### If you started today (signal on {navm.index[-1].date()})")
+        rows_now = []
+        for sl, codes in picks_now.items():
+            alloc, n, _ = c_.sleeves[sl]
+            for cd in codes:
+                amt = c_.capital * alloc / 100 / max(n, 1)
+                rows_now.append({"Sleeve": sl, "Fund": name_of.get(cd, cd), "Category": cat_of.get(cd, ""),
+                                 "Score": sc_.iloc[-1][cd], "Amount (₹)": amt, "NAV": lastnav[cd],
+                                 "Units": amt / lastnav[cd]})
+            if len(codes) < n:
+                rows_now.append({"Sleeve": sl, "Fund": f"Cash - only {len(codes)} of {n} funds qualify",
+                                 "Category": "", "Score": np.nan,
+                                 "Amount (₹)": c_.capital * alloc / 100 / max(n, 1) * (n - len(codes)),
+                                 "NAV": np.nan, "Units": np.nan})
+        if rows_now:
+            st.dataframe(pd.DataFrame(rows_now).style.format({"Score": "{:.3f}", "Amount (₹)": "₹{:,.0f}",
+                                                              "NAV": "{:,.2f}", "Units": "{:,.2f}"}, na_rep="–"),
+                         width='stretch', hide_index=True)
+        st.caption("Uses your total allocation. Compare with the Momentify MF strategy before investing.")
+    with t4:
+        if not logm:
+            st.info("No re-calculations in this period.")
+        else:
+            dates_ = [l_["Date"] for l_ in logm][::-1]
+            pick_d = st.selectbox("Re-calculation date", dates_, format_func=lambda d_: d_.strftime("%a %d %b %Y"),
+                                  key="mf_reb_date")
+            L = next(l_ for l_ in logm if l_["Date"] == pick_d)
+            pos_i = [l_["Date"] for l_ in logm].index(pick_d)
+            prev_h = logm[pos_i - 1]["Holdings"] if pos_i > 0 else []
+            m_ = st.columns(4)
+            m_[0].metric("Incoming", len(L["Incoming"]))
+            m_[1].metric("Outgoing", len(L["Outgoing"]))
+            m_[2].metric("Held before", len(prev_h))
+            m_[3].metric("Held after", len(L["Holdings"]))
+            navd = navm.ffill().loc[pick_d]
+            st.markdown("#### 🟢 Incoming funds")
+            if L["Incoming"]:
+                st.dataframe(pd.DataFrame({"Fund": [name_of.get(x, x) for x in L["Incoming"]],
+                                           "Sleeve": [sleeve_of.get(x, "") for x in L["Incoming"]],
+                                           "Category": [cat_of.get(x, "") for x in L["Incoming"]],
+                                           "NAV": [navd[x] for x in L["Incoming"]]}), width='stretch', hide_index=True)
+            else:
+                st.caption("No new funds.")
+            st.markdown("#### 🔴 Outgoing funds")
+            if L["Outgoing"]:
+                outg = trm[(trm.ExitDate == pick_d.date()) & trm.Code.isin(L["Outgoing"])] if not trm.empty else trm
+                st.dataframe(outg[["Fund", "Sleeve", "Category", "EntryDate", "EntryNAV", "ExitNAV", "ReturnPct", "PnL"]]
+                             .style.format({"ReturnPct": "{:+.2f}%", "PnL": "₹{:,.0f}"}), width='stretch',
+                             hide_index=True)
+            else:
+                st.caption("No funds sold.")
+            cA, cB = st.columns(2)
+            cA.markdown("#### Holdings before")
+            cA.dataframe(pd.DataFrame({"Fund": [name_of.get(x, x) for x in prev_h]}), width='stretch', hide_index=True)
+            cB.markdown("#### Holdings after")
+            cB.dataframe(pd.DataFrame({"Fund": [name_of.get(x, x) for x in L["Holdings"]],
+                                       "Status": ["New" if x in L["Incoming"] else "Kept" for x in L["Holdings"]]}),
+                         width='stretch', hide_index=True)
+    with t5:
+        ft = mfs.fund_table(navm, metam, c_, bench["^CRSLDX"] if "^CRSLDX" in bench else None)
+        fs1, fs2, fs3 = st.columns([1, 2, 2])
+        sl_f = fs1.selectbox("Sleeve", ["All", "Equity", "Hybrid", "Debt"], key="mf_rank_sleeve")
+        cat_f = fs2.multiselect("Categories", sorted(ft.Category.unique()), key="mf_rank_cats", placeholder="All")
+        qf = fs3.text_input("Search fund", key="mf_rank_q")
+        v_ = ft
+        if sl_f != "All":
+            v_ = v_[v_.Sleeve == sl_f]
+        if cat_f:
+            v_ = v_[v_.Category.isin(cat_f)]
+        if qf:
+            v_ = v_[v_.Fund.str.lower().str.contains(qf.lower(), regex=False)]
+        cols_ = ["Sleeve rank", "Category rank", "Fund", "Sleeve", "Category", "Score", "Eligible",
+                 "1M", "3M", "6M", "1Y", "3Y", "5Y", "NAV", "History (yrs)"]
+        rc = ["1M", "3M", "6M", "1Y", "3Y", "5Y"]
+        st.dataframe(v_[cols_].style.format({**{x: "{:+.2f}%" for x in rc}, "Score": "{:.3f}", "NAV": "{:,.2f}",
+                                             "Sleeve rank": "{:.0f}", "Category rank": "{:.0f}"}, na_rep="–")
+                     .background_gradient(subset=rc, cmap="RdYlGn", vmin=-20, vmax=20),
+                     width='stretch', height=600, hide_index=True)
+        st.caption("Ranks use your score settings on the latest NAV date. Eligible = passes all filters today.")
+        st.download_button("Download rankings (CSV)", v_[cols_].to_csv(index=False), "mf_rankings.csv", "text/csv")
+    with t6:
+        if trm.empty:
+            st.info("No trades.")
+        else:
+            g_ = trm.groupby("Category").PnL.sum().sort_values()
+            fig = px.bar(g_, orientation="h", color=g_ > 0, color_discrete_map={True: GREEN, False: RED},
+                         title="Net P&L by category (₹)", text_auto=",.0f")
+            fig.update_layout(showlegend=False, height=max(300, 28 * len(g_)), yaxis_title=None)
+            st.plotly_chart(fig, width='stretch')
+            st.dataframe(trm.sort_values("ExitDate", ascending=False)
+                         .style.format({"PnL": "₹{:,.0f}", "ReturnPct": "{:+.2f}%"}), width='stretch', height=420,
+                         hide_index=True)
+            st.download_button("Download trades (CSV)", trm.to_csv(index=False), "mf_trades.csv", "text/csv")
+    st.caption("Analytical tool only — not investment advice. Past NAV performance does not guarantee future returns.")
+    st.stop()
 
 
 @st.cache_data(show_spinner=False, ttl=1800)
