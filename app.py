@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import us_etf_momentum as eng  # noqa: E402
 import mf_strategy as mfs  # noqa: E402
 
-st.set_page_config(page_title="US ETF Momentum Lab", page_icon="📈", layout="wide")
+st.set_page_config(page_title="Momentum Compass", page_icon="🧭", layout="wide")
 
 BLUE, GREY, GOLD, RED, GREEN = "#1f5fbf", "#9aa0a6", "#c9a227", "#c0392b", "#2e8b57"
 
@@ -319,7 +319,8 @@ if run_clicked:
 # --------------------------------------------------------------------------
 # Main area
 # --------------------------------------------------------------------------
-st.title("📈 ETF Momentum Lab")
+st.title("🧭 Momentum Compass")
+st.caption("Momentum strategies for ETFs, stocks and mutual funds · India · US · Global")
 st.caption(f"Market: **{eng.PROFILES[market]['label']}** · benchmark {eng.bench_name()} · cash {eng.CASH_ETF}"
            + (" · prices converted to USD" if eng.TO_USD else ""))
 

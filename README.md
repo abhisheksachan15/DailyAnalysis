@@ -1,4 +1,4 @@
-# ETF Momentum Lab – Quick Start (Windows)
+# Momentum Compass – Quick Start (Windows)
 
 ## Run it in the browser (GitHub Codespaces)
 
@@ -13,7 +13,7 @@ install_log.txt. run_dashboard.bat also starts setup automatically if it hasn't 
 
 ## Dashboard app (recommended)
 
-Double-click **run_dashboard.bat**. It opens the US ETF Momentum Lab in your browser
+Double-click **run_dashboard.bat**. It opens the Momentum Compass in your browser
 (http://localhost:8501). Set parameters in the left panel, click **Run backtest**, and use the
 tabs: Overview, Returns, Trades, Today's signal, Compare runs. Keep the black window open
 while you use it; close it to stop the app.
