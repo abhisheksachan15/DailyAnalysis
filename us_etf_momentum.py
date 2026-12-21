@@ -25,6 +25,7 @@ Usage examples:
 Analytical tool only - not investment advice.
 """
 import argparse
+import io
 import math
 import os
 import sys
@@ -201,6 +202,48 @@ PROFILES["india_index"] = dict(
     gold_silver=("GOLDBEES.NS", "SILVERBEES.NS"), to_usd=False, currency="₹",
     default_start="2015-01-01", bench_name="NIFTY 500")
 CCY = "$"
+
+# --------------------------------------------------------------------------
+# US STOCKS profile: S&P 500 constituents (list loaded from Wikipedia at runtime, cached; S&P 100 fallback)
+# NOTE: uses TODAY's members for the whole backtest -> survivorship bias (results look better than reality).
+# --------------------------------------------------------------------------
+SP100_FALLBACK = {'AAPL': ('Apple', 'Information Technology'), 'MSFT': ('Microsoft', 'Information Technology'), 'NVDA': ('NVIDIA', 'Information Technology'), 'AVGO': ('Broadcom', 'Information Technology'), 'ORCL': ('Oracle', 'Information Technology'), 'CRM': ('Salesforce', 'Information Technology'), 'ADBE': ('Adobe', 'Information Technology'), 'AMD': ('Advanced Micro Devices', 'Information Technology'), 'CSCO': ('Cisco', 'Information Technology'), 'ACN': ('Accenture', 'Information Technology'), 'IBM': ('IBM', 'Information Technology'), 'INTC': ('Intel', 'Information Technology'), 'QCOM': ('Qualcomm', 'Information Technology'), 'TXN': ('Texas Instruments', 'Information Technology'), 'INTU': ('Intuit', 'Information Technology'), 'AMAT': ('Applied Materials', 'Information Technology'), 'MU': ('Micron', 'Information Technology'), 'GOOGL': ('Alphabet', 'Communication Services'), 'META': ('Meta Platforms', 'Communication Services'), 'NFLX': ('Netflix', 'Communication Services'), 'DIS': ('Walt Disney', 'Communication Services'), 'CMCSA': ('Comcast', 'Communication Services'), 'T': ('AT&T', 'Communication Services'), 'VZ': ('Verizon', 'Communication Services'), 'TMUS': ('T-Mobile US', 'Communication Services'), 'AMZN': ('Amazon', 'Consumer Discretionary'), 'TSLA': ('Tesla', 'Consumer Discretionary'), 'HD': ('Home Depot', 'Consumer Discretionary'), 'MCD': ("McDonald's", 'Consumer Discretionary'), 'NKE': ('Nike', 'Consumer Discretionary'), 'LOW': ("Lowe's", 'Consumer Discretionary'), 'SBUX': ('Starbucks', 'Consumer Discretionary'), 'BKNG': ('Booking Holdings', 'Consumer Discretionary'), 'GM': ('General Motors', 'Consumer Discretionary'), 'WMT': ('Walmart', 'Consumer Staples'), 'COST': ('Costco', 'Consumer Staples'), 'PG': ('Procter & Gamble', 'Consumer Staples'), 'KO': ('Coca-Cola', 'Consumer Staples'), 'PEP': ('PepsiCo', 'Consumer Staples'), 'PM': ('Philip Morris', 'Consumer Staples'), 'MO': ('Altria', 'Consumer Staples'), 'MDLZ': ('Mondelez', 'Consumer Staples'), 'CL': ('Colgate-Palmolive', 'Consumer Staples'), 'BRK-B': ('Berkshire Hathaway', 'Financials'), 'JPM': ('JPMorgan Chase', 'Financials'), 'V': ('Visa', 'Financials'), 'MA': ('Mastercard', 'Financials'), 'BAC': ('Bank of America', 'Financials'), 'WFC': ('Wells Fargo', 'Financials'), 'GS': ('Goldman Sachs', 'Financials'), 'MS': ('Morgan Stanley', 'Financials'), 'C': ('Citigroup', 'Financials'), 'AXP': ('American Express', 'Financials'), 'BLK': ('BlackRock', 'Financials'), 'SCHW': ('Charles Schwab', 'Financials'), 'USB': ('U.S. Bancorp', 'Financials'), 'PYPL': ('PayPal', 'Financials'), 'MET': ('MetLife', 'Financials'), 'AIG': ('AIG', 'Financials'), 'LLY': ('Eli Lilly', 'Health Care'), 'UNH': ('UnitedHealth', 'Health Care'), 'JNJ': ('Johnson & Johnson', 'Health Care'), 'ABBV': ('AbbVie', 'Health Care'), 'MRK': ('Merck', 'Health Care'), 'TMO': ('Thermo Fisher', 'Health Care'), 'ABT': ('Abbott', 'Health Care'), 'PFE': ('Pfizer', 'Health Care'), 'DHR': ('Danaher', 'Health Care'), 'AMGN': ('Amgen', 'Health Care'), 'BMY': ('Bristol-Myers Squibb', 'Health Care'), 'GILD': ('Gilead', 'Health Care'), 'MDT': ('Medtronic', 'Health Care'), 'CVS': ('CVS Health', 'Health Care'), 'ISRG': ('Intuitive Surgical', 'Health Care'), 'GE': ('GE Aerospace', 'Industrials'), 'CAT': ('Caterpillar', 'Industrials'), 'RTX': ('RTX', 'Industrials'), 'HON': ('Honeywell', 'Industrials'), 'UNP': ('Union Pacific', 'Industrials'), 'BA': ('Boeing', 'Industrials'), 'DE': ('Deere', 'Industrials'), 'LMT': ('Lockheed Martin', 'Industrials'), 'UPS': ('UPS', 'Industrials'), 'FDX': ('FedEx', 'Industrials'), 'MMM': ('3M', 'Industrials'), 'GD': ('General Dynamics', 'Industrials'), 'EMR': ('Emerson', 'Industrials'), 'XOM': ('Exxon Mobil', 'Energy'), 'CVX': ('Chevron', 'Energy'), 'COP': ('ConocoPhillips', 'Energy'), 'SLB': ('Schlumberger', 'Energy'), 'LIN': ('Linde', 'Materials'), 'DOW': ('Dow', 'Materials'), 'NEE': ('NextEra Energy', 'Utilities'), 'DUK': ('Duke Energy', 'Utilities'), 'SO': ('Southern Company', 'Utilities'), 'AMT': ('American Tower', 'Real Estate'), 'SPG': ('Simon Property', 'Real Estate')}
+SP500_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
+
+
+def load_sp500_list(refresh=False, data_dir=None):
+    """Ticker, Name, Sector for the S&P 500 (cached to data/sp500_list.csv). Falls back to the S&P 100."""
+    import urllib.request
+    data_dir = data_dir or "data"
+    path = os.path.join(data_dir, "sp500_list.csv")
+    if os.path.exists(path) and not refresh:
+        d = pd.read_csv(path)
+        if len(d) > 400:
+            return d
+    try:
+        html = urllib.request.urlopen(urllib.request.Request(SP500_URL, headers=_UA), timeout=30).read()
+        tbl = pd.read_html(io.StringIO(html.decode("utf-8", "replace")))[0]
+        d = pd.DataFrame({"Ticker": tbl["Symbol"].astype(str).str.replace(".", "-", regex=False).str.strip(),
+                          "Name": tbl["Security"].astype(str), "Sector": tbl["GICS Sector"].astype(str)})
+        if len(d) > 400:
+            os.makedirs(data_dir, exist_ok=True)
+            d.to_csv(path, index=False)
+            return d
+    except Exception as e:
+        print(f"S&P 500 list download failed ({e}); using the S&P 100 fallback list")
+    return pd.DataFrame([(t, n, s) for t, (n, s) in SP100_FALLBACK.items()], columns=["Ticker", "Name", "Sector"])
+
+
+PROFILES["us_stocks"] = dict(
+    label="US stocks (S&P 500) - 52-week-high momentum",
+    universe={}, category={}, names={}, loader=load_sp500_list,
+    cash="BIL", cash_fallback=None, benchmark="SPY", bond="IEF", gold_silver=(), to_usd=False,
+    currency="$", default_start="2007-01-01", bench_name="S&P 500 (SPY)", holding_word="stocks",
+    defaults=dict(n=10, exit_rank=20, rank="Return Percent",
+                  periods=[(252, 1, True), (120, 1, False), (90, 1, False), (60, 1, False)],
+                  rebalance="weekly", weekday="Tue", entry="New 52-week high + above 200 EMA",
+                  use_retr=True, retr=40, use_rs=True, rs_rule="Ratio RSI-252 above 50",
+                  exit="Close below 200 SMA", use_stop=False, stop=12, group=False, max_cat=3))
 PROFILE = "us"
 NAMES = {}
 CASH_FALLBACK = None
@@ -213,6 +256,11 @@ def set_profile(name):
     global PROFILE, UNIVERSE, CATEGORY, NAMES, CASH_ETF, CASH_FALLBACK, BENCHMARK
     global BOND_FOR_6040, GOLD_SILVER, TO_USD, CCY
     p = PROFILES[name]
+    if p.get("loader") and not p["universe"]:
+        lst = p["loader"]()
+        p["universe"] = dict(zip(lst.Ticker, lst.Sector))
+        p["category"] = dict(zip(lst.Ticker, lst.Sector))
+        p["names"] = dict(zip(lst.Ticker, lst.Name))
     PROFILE = name
     UNIVERSE, CATEGORY, NAMES = dict(p["universe"]), dict(p["category"]), dict(p["names"])
     CASH_ETF, CASH_FALLBACK, BENCHMARK = p["cash"], p["cash_fallback"], p["benchmark"]
@@ -286,8 +334,20 @@ def _fetch(tickers, yf, convert=None, **window):
     """Download adjusted closes for tickers (retrying failures one by one).
     window: yfinance range, default start="2005-01-01"; e.g. period="5d" for a quick update."""
     window = window or {"start": "2005-01-01"}
-    raw = yf.download(sorted(tickers), auto_adjust=True, progress=False, threads=False, **window)
-    close = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw[["Close"]].rename(columns={"Close": sorted(tickers)[0]})
+    tl = sorted(tickers)
+    if len(tl) > 80:                                  # large universes (e.g. S&P 500): download in chunks
+        parts = []
+        for i in range(0, len(tl), 100):
+            chunk = tl[i:i + 100]
+            r_ = yf.download(chunk, auto_adjust=True, progress=False, threads=True, **window)
+            if r_ is not None and not r_.empty:
+                parts.append(r_["Close"] if isinstance(r_.columns, pd.MultiIndex)
+                             else r_[["Close"]].rename(columns={"Close": chunk[0]}))
+        close = pd.concat(parts, axis=1) if parts else pd.DataFrame()
+        close = close.loc[:, ~close.columns.duplicated()]
+    else:
+        raw = yf.download(tl, auto_adjust=True, progress=False, threads=False, **window)
+        close = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw[["Close"]].rename(columns={"Close": tl[0]})
     close = close.dropna(how="all").sort_index()
     missing = [t for t in tickers if t not in close.columns or close[t].dropna().empty]
     for t in list(missing):                      # retry failed tickers one at a time
@@ -1015,6 +1075,10 @@ ENTRY_CONDITIONS = {
     "Within 5% of 52-week high (breakout zone)": lambda i: i.px >= 0.95 * i.high(252),
     "Dual Momentum (12M return > T-bills)": lambda i: i.ret(252) > i.cash_ret(252),
     "3M return positive (absolute momentum)": lambda i: i.ret(63) > 0,
+    "New 52-week high": lambda i: i.px >= 0.999 * i.high(252),
+    "New 52-week high + above 200 EMA": lambda i: (i.px >= 0.999 * i.high(252)) & (i.px > i.ema(200)),
+    "52-week high in last 5 days": lambda i: i.high(5) >= 0.999 * i.high(252),
+    "Within 3% of 52-week high + above 200 EMA": lambda i: (i.px >= 0.97 * i.high(252)) & (i.px > i.ema(200)),
 }
 
 # Exit conditions: True = sell the holding at the next rebalance
@@ -1042,6 +1106,8 @@ RS_RULES = {
     "Ratio above 50 EMA": lambda r: r > r.ewm(span=50, adjust=False, min_periods=50).mean(),
     "Ratio rising over 3 months": lambda r: r > r.shift(63),
     "Ratio rising over 6 months": lambda r: r > r.shift(126),
+    "Ratio RSI-252 above 50": lambda r: Indicators(r).rsi(252) > 50,
+    "Ratio RSI-126 above 50": lambda r: Indicators(r).rsi(126) > 50,
 }
 
 

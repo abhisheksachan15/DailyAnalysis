@@ -143,20 +143,24 @@ end = c2.date_input("End", value=last_day, min_value=date(2007, 1, 1), max_value
 capital = sb.number_input(f"Capital ({eng.CCY})", min_value=1000,
                           value=1_000_000 if market.startswith("india") else 100_000, step=10_000, key=f"cap_{market}")
 
+D = eng.PROFILES[market].get("defaults", {})          # market-specific starting settings (e.g. US stocks preset)
+HW = eng.PROFILES[market].get("holding_word", "ETFs")
 sb.subheader("Portfolio")
 c1, c2 = sb.columns(2)
-n_hold = c1.number_input("No. of ETFs", 1, 20, 5)
-exit_rank = c2.number_input("Exit rank", 1, 40, 10)
-rank_label = sb.selectbox("Rank criteria", ["Sharpe Return", "Return Percent"])
+n_hold = c1.number_input(f"No. of {HW}", 1, 30, D.get("n", 5), key=f"n_{market}")
+exit_rank = c2.number_input("Exit rank", 1, 60, D.get("exit_rank", 10), key=f"exit_{market}")
+rank_opts = ["Sharpe Return", "Return Percent"]
+rank_label = sb.selectbox("Rank criteria", rank_opts, index=rank_opts.index(D.get("rank", "Sharpe Return")),
+                          key=f"rank_{market}")
 
 sb.subheader("Lookback periods (days / weight)")
 periods, weights = [], []
-defaults = [(252, 2, True), (90, 1, True), (60, 1, True), (120, 1, False)]
+defaults = D.get("periods", [(252, 2, True), (90, 1, True), (60, 1, True), (120, 1, False)])
 for i, (p, w, on) in enumerate(defaults):
     c0, c1, c2 = sb.columns([0.8, 1.2, 1])
-    use = c0.checkbox(" ", value=on, key=f"use{i}", label_visibility="collapsed")
-    pv = c1.number_input("Days", 5, 504, p, key=f"p{i}", label_visibility="collapsed")
-    wv = c2.number_input("Wt", 0.0, 10.0, float(w), 0.5, key=f"w{i}", label_visibility="collapsed")
+    use = c0.checkbox(" ", value=on, key=f"use{i}_{market}", label_visibility="collapsed")
+    pv = c1.number_input("Days", 5, 504, p, key=f"p{i}_{market}", label_visibility="collapsed")
+    wv = c2.number_input("Wt", 0.0, 10.0, float(w), 0.5, key=f"w{i}_{market}", label_visibility="collapsed")
     if use and wv > 0:
         periods.append(int(pv))
         weights.append(float(wv))
@@ -165,27 +169,33 @@ if not periods:
 
 sb.subheader("Rebalance")
 c1, c2 = sb.columns(2)
-rebalance = c1.selectbox("Frequency", ["weekly", "biweekly", "monthly"])
-weekday = c2.selectbox("Day", ["Mon", "Tue", "Wed", "Thu", "Fri"], index=2,
-                       disabled=rebalance == "monthly")
+reb_opts = ["weekly", "biweekly", "monthly"]
+rebalance = c1.selectbox("Frequency", reb_opts, index=reb_opts.index(D.get("rebalance", "weekly")),
+                         key=f"reb_{market}")
+wd_opts = ["Mon", "Tue", "Wed", "Thu", "Fri"]
+weekday = c2.selectbox("Day", wd_opts, index=wd_opts.index(D.get("weekday", "Wed")),
+                       disabled=rebalance == "monthly", key=f"wd_{market}")
 
 sb.subheader("Entry filters")
 entry_cond = sb.selectbox("Entry condition", list(eng.ENTRY_CONDITIONS),
-                          index=list(eng.ENTRY_CONDITIONS).index("Close above 200 EMA"),
+                          index=list(eng.ENTRY_CONDITIONS).index(D.get("entry", "Close above 200 EMA")),
+                          key=f"entry_{market}",
                           help="Technical condition an ETF must meet (on the signal day) before it can be bought.")
-use_retr = sb.checkbox("Within X% of 52-week high", value=True)
-retr = sb.slider("Retracement limit (%)", 5, 50, 20, disabled=not use_retr)
+use_retr = sb.checkbox("Within X% of 52-week high", value=D.get("use_retr", True), key=f"useretr_{market}")
+retr = sb.slider("Retracement limit (%)", 5, 60, D.get("retr", 20), disabled=not use_retr, key=f"retr_{market}")
 c1, c2 = sb.columns([1, 2])
-use_rs = c1.checkbox(f"RS vs {eng.bench_name()}", value=True,
+use_rs = c1.checkbox(f"RS vs {eng.bench_name()}", value=D.get("use_rs", True), key=f"users_{market}",
                      help=f"Relative strength: ETF price divided by the benchmark ({eng.bench_name()}).")
-rs_rule = c2.selectbox("RS rule", list(eng.RS_RULES), disabled=not use_rs, label_visibility="collapsed")
+rs_rule = c2.selectbox("RS rule", list(eng.RS_RULES), index=list(eng.RS_RULES).index(D.get("rs_rule", "Ratio above 200 EMA")),
+                       disabled=not use_rs, label_visibility="collapsed", key=f"rsrule_{market}")
 
 sb.subheader("Exits & costs")
 exit_cond = sb.selectbox("Exit condition", list(eng.EXIT_CONDITIONS),
-                         index=list(eng.EXIT_CONDITIONS).index("Close below 200 EMA"),
+                         index=list(eng.EXIT_CONDITIONS).index(D.get("exit", "Close below 200 EMA")),
+                         key=f"exitc_{market}",
                          help="Checked at each rebalance; a held ETF meeting it is sold. Rank exit and stop loss still apply.")
-use_stop = sb.checkbox("Stop loss", value=True)
-stop = sb.slider("Stop loss (%)", 3, 30, 12, disabled=not use_stop)
+use_stop = sb.checkbox("Stop loss", value=D.get("use_stop", True), key=f"usestop_{market}")
+stop = sb.slider("Stop loss (%)", 3, 30, D.get("stop", 12), disabled=not use_stop, key=f"stop_{market}")
 use_cash = sb.checkbox(f"Park empty slots in {eng.CASH_ETF}", value=True)
 cost = sb.number_input("Cost per side (bps)", 0.0, 100.0, 5.0, 1.0)
 
@@ -263,11 +273,13 @@ with sb.expander("➕ Add your own ticker"):
                 st.rerun()
 
 sb.subheader("ETF Group")
-use_group = sb.checkbox("Only the best ETF per category", value=True,
+use_group = sb.checkbox("Only the best ETF per category" if HW == "ETFs" else "Limit holdings per sector",
+                        value=D.get("group", True), key=f"group_{market}",
                         help="ETFs that move together share a category (e.g. gold & silver = Precious Metals). "
                              "With this on, the strategy holds at most N ETFs from any one category.")
 c1, c2 = sb.columns(2)
-max_cat = c1.number_input("Max per category", 1, 5, 1, disabled=not use_group)
+max_cat = c1.number_input("Max per category", 1, 10, D.get("max_cat", 1), disabled=not use_group,
+                          key=f"maxcat_{market}")
 cat_buf = c2.number_input("Swap buffer", 0, 5, 1, disabled=not use_group,
                           help="A held ETF is swapped for a better one in its category only when it drops "
                                "below rank (max + buffer) within that category. Higher = fewer swaps.")
