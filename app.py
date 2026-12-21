@@ -61,6 +61,11 @@ if "runs_by_market" not in st.session_state:
     st.session_state.runs_by_market = {}
 
 st.sidebar.title("⚙️ Strategy parameters")
+@st.cache_data(ttl=7 * 24 * 3600, show_spinner="Loading index members from NSE...")
+def index_members(index):
+    return eng.india_index_members(index)
+
+
 market = st.sidebar.selectbox(
     "Market", list(eng.PROFILES), format_func=lambda m: eng.PROFILES[m]["label"],
     help="Ireland = Ireland-domiciled UCITS ETFs/ETCs on the London Stock Exchange, "
@@ -189,6 +194,31 @@ use_rs = c1.checkbox(f"RS vs {eng.bench_name()}", value=D.get("use_rs", True), k
 rs_rule = c2.selectbox("RS rule", list(eng.RS_RULES), index=list(eng.RS_RULES).index(D.get("rs_rule", "Ratio above 200 EMA")),
                        disabled=not use_rs, label_visibility="collapsed", key=f"rsrule_{market}")
 
+unit_lbl = eng.volume_unit()[1]
+vol_opts = ["Off"] + list(eng.VOLUME_RULES)
+vol_rule = sb.selectbox("Volume filter", vol_opts, index=vol_opts.index(D.get("vol_rule", "Off")),
+                        key=f"volrule_{market}",
+                        help="Liquidity / volume condition on the signal day.\n\n"
+                             f"- Avg daily turnover: average of price × volume over N days, in {unit_lbl}.\n"
+                             "- Avg daily volume: average shares traded per day over N days.\n"
+                             "- Volume above N-day average: today's volume ≥ X × the previous N-day average "
+                             "(X = 1 means just above average, 1.5 = a 50% volume surge).")
+if vol_rule != "Off":
+    c1, c2 = sb.columns(2)
+    if vol_rule.startswith("Avg daily turnover"):
+        vol_value = c1.number_input(f"Min turnover ({unit_lbl})", 0.0, 100000.0, float(D.get("vol_value", 5.0)),
+                                    1.0, key=f"volval_t_{market}")
+    elif vol_rule.startswith("Avg daily volume"):
+        vol_value = c1.number_input("Min shares / day", 0.0, 1e10, 100000.0, 10000.0, key=f"volval_s_{market}")
+    else:
+        vol_value = c1.number_input("X times average", 0.0, 20.0, 1.5, 0.1, key=f"volval_x_{market}")
+    vol_days = c2.number_input("Over N days", 1, 252, int(D.get("vol_days", 20)), key=f"voldays_{market}")
+else:
+    vol_value, vol_days = 0.0, 20
+if vol_rule != "Off" and eng.load_volume().empty:
+    sb.warning("No volume data saved for this market yet - the filter will let everything through. "
+               "Click **Full re-download** under Data once to fetch volume.")
+
 sb.subheader("Exits & costs")
 exit_cond = sb.selectbox("Exit condition", list(eng.EXIT_CONDITIONS),
                          index=list(eng.EXIT_CONDITIONS).index(D.get("exit", "Close below 200 EMA")),
@@ -231,7 +261,21 @@ if mode == "Select ETFs manually":
     else:
         sb.warning("Select at least one ETF.")
 else:
-    excluded = sb.multiselect("Exclude ETFs", all_t, default=[], key=f"excl_{market}", format_func=label_of)
+    idx_opts = eng.PROFILES[market].get("stock_indices")
+    if idx_opts:                                   # stock markets: pick which index's members to trade
+        stock_idx = sb.selectbox("Stock universe", idx_opts,
+                                 index=0 if idx_opts[0].startswith("Entire") else
+                                 (idx_opts.index("Nifty 500") if "Nifty 500" in idx_opts else 0),
+                                 key=f"stockidx_{market}",
+                                 help="Only members of this index can be bought. Uses today's members for the whole "
+                                      "backtest (survivorship bias - results look better than reality).")
+        members = index_members(stock_idx)
+        if members is None:
+            sb.warning(f"Couldn't download the {stock_idx} list from NSE - using all available stocks.")
+        else:
+            included = [t for t in all_t if t in set(members)]
+            sb.caption(f"{len(included)} of {len(members)} {stock_idx} stocks have price data")
+    excluded = sb.multiselect(f"Exclude {HW}", all_t, default=[], key=f"excl_{market}", format_func=label_of)
 
 with sb.expander("➕ Add your own ticker"):
     st.caption("Any Yahoo Finance symbol, e.g. VWRA.L, XLK, ARKK, or NSE ETFs like BANKBEES.NS. "
@@ -306,6 +350,7 @@ cfg = eng.Config(
     use_rs=use_rs, rs_rule=rs_rule, entry_condition=entry_cond, exit_condition=exit_cond, stop_loss=stop / 100 if use_stop else None,
     rebalance=rebalance, weekday=["Mon", "Tue", "Wed", "Thu", "Fri"].index(weekday),
     cost_bps=float(cost), use_cash_etf=use_cash, exclude=tuple(excluded), include=tuple(included),
+    volume_rule=None if vol_rule == "Off" else vol_rule, volume_value=float(vol_value), volume_days=int(vol_days),
     max_per_category=int(max_cat) if use_group else 0, category_buffer=int(cat_buf),
     categories=cat_over, name=run_name)
 

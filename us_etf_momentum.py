@@ -234,11 +234,136 @@ def load_sp500_list(refresh=False, data_dir=None):
     return pd.DataFrame([(t, n, s) for t, (n, s) in SP100_FALLBACK.items()], columns=["Ticker", "Name", "Sector"])
 
 
+# --------------------------------------------------------------------------
+# INDIAN STOCKS profile: Nifty 500 constituents from NSE's index files (cached); Nifty 100 fallback.
+# Same survivorship-bias caveat as US stocks: today's index members are used for the whole history.
+# --------------------------------------------------------------------------
+NIFTY100_FALLBACK = {'RELIANCE.NS': ('Reliance Industries', 'Oil Gas & Consumable Fuels'), 'HDFCBANK.NS': ('HDFC Bank', 'Financial Services'), 'ICICIBANK.NS': ('ICICI Bank', 'Financial Services'), 'SBIN.NS': ('State Bank of India', 'Financial Services'), 'KOTAKBANK.NS': ('Kotak Mahindra Bank', 'Financial Services'), 'AXISBANK.NS': ('Axis Bank', 'Financial Services'), 'INDUSINDBK.NS': ('IndusInd Bank', 'Financial Services'), 'BANKBARODA.NS': ('Bank of Baroda', 'Financial Services'), 'PNB.NS': ('Punjab National Bank', 'Financial Services'), 'CANBK.NS': ('Canara Bank', 'Financial Services'), 'BAJFINANCE.NS': ('Bajaj Finance', 'Financial Services'), 'BAJAJFINSV.NS': ('Bajaj Finserv', 'Financial Services'), 'SHRIRAMFIN.NS': ('Shriram Finance', 'Financial Services'), 'CHOLAFIN.NS': ('Cholamandalam Finance', 'Financial Services'), 'HDFCLIFE.NS': ('HDFC Life Insurance', 'Financial Services'), 'SBILIFE.NS': ('SBI Life Insurance', 'Financial Services'), 'ICICIGI.NS': ('ICICI Lombard General Insurance', 'Financial Services'), 'LICI.NS': ('Life Insurance Corporation', 'Financial Services'), 'PFC.NS': ('Power Finance Corporation', 'Financial Services'), 'RECLTD.NS': ('REC Ltd', 'Financial Services'), 'JIOFIN.NS': ('Jio Financial Services', 'Financial Services'), 'BAJAJHLDNG.NS': ('Bajaj Holdings', 'Financial Services'), 'TCS.NS': ('Tata Consultancy Services', 'Information Technology'), 'INFY.NS': ('Infosys', 'Information Technology'), 'HCLTECH.NS': ('HCL Technologies', 'Information Technology'), 'WIPRO.NS': ('Wipro', 'Information Technology'), 'TECHM.NS': ('Tech Mahindra', 'Information Technology'), 'LTIM.NS': ('LTIMindtree', 'Information Technology'), 'BHARTIARTL.NS': ('Bharti Airtel', 'Telecommunication'), 'HINDUNILVR.NS': ('Hindustan Unilever', 'Fast Moving Consumer Goods'), 'ITC.NS': ('ITC', 'Fast Moving Consumer Goods'), 'NESTLEIND.NS': ('Nestle India', 'Fast Moving Consumer Goods'), 'BRITANNIA.NS': ('Britannia Industries', 'Fast Moving Consumer Goods'), 'TATACONSUM.NS': ('Tata Consumer Products', 'Fast Moving Consumer Goods'), 'DABUR.NS': ('Dabur India', 'Fast Moving Consumer Goods'), 'GODREJCP.NS': ('Godrej Consumer Products', 'Fast Moving Consumer Goods'), 'UNITDSPR.NS': ('United Spirits', 'Fast Moving Consumer Goods'), 'VBL.NS': ('Varun Beverages', 'Fast Moving Consumer Goods'), 'MARUTI.NS': ('Maruti Suzuki', 'Automobile and Auto Components'), 'M&M.NS': ('Mahindra & Mahindra', 'Automobile and Auto Components'), 'TATAMOTORS.NS': ('Tata Motors', 'Automobile and Auto Components'), 'BAJAJ-AUTO.NS': ('Bajaj Auto', 'Automobile and Auto Components'), 'EICHERMOT.NS': ('Eicher Motors', 'Automobile and Auto Components'), 'HEROMOTOCO.NS': ('Hero MotoCorp', 'Automobile and Auto Components'), 'TVSMOTOR.NS': ('TVS Motor', 'Automobile and Auto Components'), 'BOSCHLTD.NS': ('Bosch', 'Automobile and Auto Components'), 'MOTHERSON.NS': ('Samvardhana Motherson', 'Automobile and Auto Components'), 'SUNPHARMA.NS': ('Sun Pharmaceutical', 'Healthcare'), 'CIPLA.NS': ('Cipla', 'Healthcare'), 'DRREDDY.NS': ("Dr. Reddy's Laboratories", 'Healthcare'), 'DIVISLAB.NS': ("Divi's Laboratories", 'Healthcare'), 'APOLLOHOSP.NS': ('Apollo Hospitals', 'Healthcare'), 'TORNTPHARM.NS': ('Torrent Pharmaceuticals', 'Healthcare'), 'ZYDUSLIFE.NS': ('Zydus Lifesciences', 'Healthcare'), 'LT.NS': ('Larsen & Toubro', 'Construction'), 'DLF.NS': ('DLF', 'Realty'), 'LODHA.NS': ('Macrotech Developers', 'Realty'), 'ULTRACEMCO.NS': ('UltraTech Cement', 'Construction Materials'), 'GRASIM.NS': ('Grasim Industries', 'Construction Materials'), 'SHREECEM.NS': ('Shree Cement', 'Construction Materials'), 'AMBUJACEM.NS': ('Ambuja Cements', 'Construction Materials'), 'TATASTEEL.NS': ('Tata Steel', 'Metals & Mining'), 'JSWSTEEL.NS': ('JSW Steel', 'Metals & Mining'), 'HINDALCO.NS': ('Hindalco Industries', 'Metals & Mining'), 'VEDL.NS': ('Vedanta', 'Metals & Mining'), 'COALINDIA.NS': ('Coal India', 'Oil Gas & Consumable Fuels'), 'ONGC.NS': ('Oil & Natural Gas Corporation', 'Oil Gas & Consumable Fuels'), 'BPCL.NS': ('Bharat Petroleum', 'Oil Gas & Consumable Fuels'), 'IOC.NS': ('Indian Oil Corporation', 'Oil Gas & Consumable Fuels'), 'GAIL.NS': ('GAIL India', 'Oil Gas & Consumable Fuels'), 'NTPC.NS': ('NTPC', 'Power'), 'POWERGRID.NS': ('Power Grid Corporation', 'Power'), 'TATAPOWER.NS': ('Tata Power', 'Power'), 'ADANIPOWER.NS': ('Adani Power', 'Power'), 'ADANIGREEN.NS': ('Adani Green Energy', 'Power'), 'ADANIENSOL.NS': ('Adani Energy Solutions', 'Power'), 'ADANIENT.NS': ('Adani Enterprises', 'Metals & Mining'), 'ADANIPORTS.NS': ('Adani Ports & SEZ', 'Services'), 'TITAN.NS': ('Titan Company', 'Consumer Durables'), 'ASIANPAINT.NS': ('Asian Paints', 'Consumer Durables'), 'HAVELLS.NS': ('Havells India', 'Consumer Durables'), 'PIDILITIND.NS': ('Pidilite Industries', 'Chemicals'), 'SIEMENS.NS': ('Siemens', 'Capital Goods'), 'ABB.NS': ('ABB India', 'Capital Goods'), 'BEL.NS': ('Bharat Electronics', 'Capital Goods'), 'HAL.NS': ('Hindustan Aeronautics', 'Capital Goods'), 'CGPOWER.NS': ('CG Power & Industrial Solutions', 'Capital Goods'), 'TRENT.NS': ('Trent', 'Consumer Services'), 'DMART.NS': ('Avenue Supermarts', 'Consumer Services'), 'ETERNAL.NS': ('Eternal (Zomato)', 'Consumer Services'), 'NAUKRI.NS': ('Info Edge', 'Consumer Services'), 'INDIGO.NS': ('InterGlobe Aviation', 'Services'), 'IRFC.NS': ('Indian Railway Finance Corporation', 'Financial Services')}
+NSE_INDEX_FILES = {
+    "Nifty 50": "ind_nifty50list.csv",
+    "Nifty 100": "ind_nifty100list.csv",
+    "Nifty 200": "ind_nifty200list.csv",
+    "Nifty 500": "ind_nifty500list.csv",
+    "Nifty Midcap 150": "ind_niftymidcap150list.csv",
+    "Nifty Smallcap 250": "ind_niftysmallcap250list.csv",
+}
+NSE_INDEX_HOSTS = ["https://nsearchives.nseindia.com/content/indices/",
+                   "https://archives.nseindia.com/content/indices/",
+                   "https://www.niftyindices.com/IndexConstituent/"]
+
+
+def load_nse_index_list(index="Nifty 500", refresh=False, data_dir=None):
+    """Ticker (.NS), Name, Sector for an NSE index (cached in data/). None if it can't be fetched."""
+    import urllib.request
+    data_dir = data_dir or "data"
+    fname = NSE_INDEX_FILES[index]
+    path = os.path.join(data_dir, f"nse_{fname}")
+    if os.path.exists(path) and not refresh:
+        return pd.read_csv(path)
+    for host in NSE_INDEX_HOSTS:
+        try:
+            raw = urllib.request.urlopen(urllib.request.Request(host + fname, headers=_UA), timeout=30).read()
+            t = pd.read_csv(io.StringIO(raw.decode("utf-8", "replace")))
+            t.columns = [c.strip() for c in t.columns]
+            if "Symbol" not in t.columns or len(t) < 40:
+                continue
+            d = pd.DataFrame({"Ticker": t["Symbol"].astype(str).str.strip() + ".NS",
+                              "Name": t.get("Company Name", t["Symbol"]).astype(str).str.strip(),
+                              "Sector": t.get("Industry", pd.Series(["Other"] * len(t))).astype(str).str.strip()})
+            os.makedirs(data_dir, exist_ok=True)
+            d.to_csv(path, index=False)
+            return d
+        except Exception as e:
+            print(f"{index} list from {host} failed: {e}")
+    return None
+
+
+def load_india_stock_list(refresh=False):
+    d = load_nse_index_list("Nifty 500", refresh)
+    if d is not None and len(d) > 300:
+        return d
+    print("Nifty 500 list unavailable - using the built-in Nifty 100 list")
+    return pd.DataFrame([(t, n, s) for t, (n, s) in NIFTY100_FALLBACK.items()], columns=["Ticker", "Name", "Sector"])
+
+
+def india_index_members(index):
+    """Tickers in an NSE index (falls back to the built-in list for Nifty 50/100)."""
+    if index == "Entire NSE market":
+        return list(UNIVERSE)
+    d = load_nse_index_list(index)
+    if d is not None:
+        return list(d.Ticker)
+    if index == "Nifty 100":
+        return list(NIFTY100_FALLBACK)
+    return None
+
+
+PROFILES["india_stocks"] = dict(
+    label="Indian stocks (Nifty 500) - 52-week-high momentum",
+    universe={}, category={}, names={}, loader=load_india_stock_list,
+    cash="LIQUIDCASE.NS", cash_fallback="LIQUIDBEES.NS", benchmark="^NSEI", bond="LTGILTBEES.NS",
+    gold_silver=(), to_usd=False, currency="₹", default_start="2012-01-01", bench_name="NIFTY 50",
+    holding_word="stocks", stock_indices=list(NSE_INDEX_FILES), download_start="2010-06-01",
+    defaults=dict(n=10, exit_rank=20, rank="Return Percent",
+                  periods=[(252, 1, True), (120, 1, False), (90, 1, False), (60, 1, False)],
+                  rebalance="weekly", weekday="Tue", entry="New 52-week high + above 200 EMA",
+                  use_retr=True, retr=40, use_rs=True, rs_rule="Ratio RSI-252 above 50",
+                  exit="Close below 200 SMA", use_stop=False, stop=12, group=False, max_cat=3))
+
+NSE_EQUITY_LIST_URLS = ["https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv",
+                        "https://archives.nseindia.com/content/equities/EQUITY_L.csv"]
+
+
+def load_nse_all_equities(refresh=False, data_dir=None):
+    """Every stock listed on NSE in the EQ series (~2,000), with its Nifty 500 sector where known."""
+    import urllib.request
+    data_dir = data_dir or "data"
+    path = os.path.join(data_dir, "nse_all_equities.csv")
+    if os.path.exists(path) and not refresh:
+        d = pd.read_csv(path)
+        if len(d) > 1000:
+            return d
+    n500 = load_nse_index_list("Nifty 500")
+    sector = dict(zip(n500.Ticker, n500.Sector)) if n500 is not None else {}
+    for url in NSE_EQUITY_LIST_URLS:
+        try:
+            raw = urllib.request.urlopen(urllib.request.Request(url, headers=_UA), timeout=30).read()
+            t = pd.read_csv(io.StringIO(raw.decode("utf-8", "replace")))
+            t.columns = [c.strip() for c in t.columns]
+            t = t[t["SERIES"].astype(str).str.strip() == "EQ"]
+            if len(t) < 1000:
+                continue
+            tick = t["SYMBOL"].astype(str).str.strip() + ".NS"
+            d = pd.DataFrame({"Ticker": tick, "Name": t["NAME OF COMPANY"].astype(str).str.strip(),
+                              "Sector": [sector.get(x, "Other (outside Nifty 500)") for x in tick]})
+            os.makedirs(data_dir, exist_ok=True)
+            d.to_csv(path, index=False)
+            return d
+        except Exception as e:
+            print(f"NSE equity list from {url} failed: {e}")
+    print("Full NSE list unavailable - falling back to the Nifty 500 / Nifty 100 list")
+    return load_india_stock_list()
+
+
+PROFILES["india_all_stocks"] = dict(
+    label="Indian stocks - entire NSE market (~2,000)",
+    universe={}, category={}, names={}, loader=load_nse_all_equities,
+    cash="LIQUIDCASE.NS", cash_fallback="LIQUIDBEES.NS", benchmark="^NSEI", bond="LTGILTBEES.NS",
+    gold_silver=(), to_usd=False, currency="₹", default_start="2019-01-01", download_start="2017-06-01",
+    bench_name="NIFTY 50", holding_word="stocks", stock_indices=["Entire NSE market"] + list(NSE_INDEX_FILES),
+    defaults=dict(n=10, exit_rank=20, rank="Return Percent",
+                  periods=[(252, 1, True), (120, 1, False), (90, 1, False), (60, 1, False)],
+                  rebalance="weekly", weekday="Tue", entry="New 52-week high + above 200 EMA",
+                  use_retr=True, retr=40, use_rs=True, rs_rule="Ratio RSI-252 above 50",
+                  exit="Close below 200 SMA", use_stop=False, stop=12, group=False, max_cat=3,
+                  vol_rule="Avg daily turnover above (value)", vol_value=5.0, vol_days=20))
+
 PROFILES["us_stocks"] = dict(
     label="US stocks (S&P 500) - 52-week-high momentum",
     universe={}, category={}, names={}, loader=load_sp500_list,
     cash="BIL", cash_fallback=None, benchmark="SPY", bond="IEF", gold_silver=(), to_usd=False,
     currency="$", default_start="2007-01-01", bench_name="S&P 500 (SPY)", holding_word="stocks",
+    download_start="2005-06-01",
     defaults=dict(n=10, exit_rank=20, rank="Return Percent",
                   periods=[(252, 1, True), (120, 1, False), (90, 1, False), (60, 1, False)],
                   rebalance="weekly", weekday="Tue", entry="New 52-week high + above 200 EMA",
@@ -315,6 +440,9 @@ class Config:
     max_per_category: int = 0          # ETF Group: 0 = off, 1 = only the best ETF per category
     category_buffer: int = 1           # keep a held ETF while it ranks within top (max + buffer) of its category
     categories: tuple = ()             # optional overrides: ((ticker, category), ...)
+    volume_rule: str | None = None     # key of VOLUME_RULES, None = no volume filter
+    volume_value: float = 0.0          # threshold (units depend on the rule)
+    volume_days: int = 20              # averaging window in trading days
     name: str = "base"
 
 
@@ -334,22 +462,45 @@ def _fetch(tickers, yf, convert=None, **window):
     """Download adjusted closes for tickers (retrying failures one by one).
     window: yfinance range, default start="2005-01-01"; e.g. period="5d" for a quick update."""
     window = window or {"start": "2005-01-01"}
+    global _LAST_VOLUME
     tl = sorted(tickers)
+
+    def _split(r_, first):
+        if isinstance(r_.columns, pd.MultiIndex):
+            return r_["Close"], (r_["Volume"] if "Volume" in r_.columns.get_level_values(0) else None)
+        return (r_[["Close"]].rename(columns={"Close": first}),
+                r_[["Volume"]].rename(columns={"Volume": first}) if "Volume" in r_.columns else None)
+
     if len(tl) > 80:                                  # large universes (e.g. S&P 500): download in chunks
-        parts = []
+        parts, vparts = [], []
         for i in range(0, len(tl), 100):
             chunk = tl[i:i + 100]
-            r_ = yf.download(chunk, auto_adjust=True, progress=False, threads=True, **window)
+            try:
+                r_ = yf.download(chunk, auto_adjust=True, progress=False, threads=True, **window)
+            except Exception as e:
+                print(f"Chunk {i // 100 + 1} failed: {e}")
+                continue
             if r_ is not None and not r_.empty:
-                parts.append(r_["Close"] if isinstance(r_.columns, pd.MultiIndex)
-                             else r_[["Close"]].rename(columns={"Close": chunk[0]}))
+                c_, v_ = _split(r_, chunk[0])
+                parts.append(c_)
+                if v_ is not None:
+                    vparts.append(v_)
+            print(f"Downloaded {min(i + 100, len(tl))}/{len(tl)} tickers")
         close = pd.concat(parts, axis=1) if parts else pd.DataFrame()
         close = close.loc[:, ~close.columns.duplicated()]
+        vol = pd.concat(vparts, axis=1) if vparts else pd.DataFrame()
+        vol = vol.loc[:, ~vol.columns.duplicated()]
     else:
         raw = yf.download(tl, auto_adjust=True, progress=False, threads=False, **window)
-        close = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw[["Close"]].rename(columns={"Close": tl[0]})
+        close, vol = _split(raw, tl[0])
+        vol = vol if vol is not None else pd.DataFrame()
     close = close.dropna(how="all").sort_index()
     missing = [t for t in tickers if t not in close.columns or close[t].dropna().empty]
+    if len(missing) > 40:                        # big universes: don't retry hundreds of dead symbols one by one
+        print(f"{len(missing)} tickers returned no data (delisted/renamed) - skipped")
+        close = close.drop(columns=[t for t in missing if t in close.columns])
+        _LAST_VOLUME = vol.reindex(columns=[c for c in close.columns if c in vol.columns])
+        return close, missing
     for t in list(missing):                      # retry failed tickers one at a time
         try:
             one = yf.download(t, auto_adjust=True, progress=False, threads=False, **window)
@@ -358,6 +509,11 @@ def _fetch(tickers, yf, convert=None, **window):
             if not col.dropna().empty:
                 close = close.reindex(close.index.union(col.index))
                 close[t] = col
+                if "Volume" in one.columns:
+                    vc = one["Volume"]
+                    vc = vc.iloc[:, 0] if isinstance(vc, pd.DataFrame) else vc
+                    vol = vol.reindex(vol.index.union(vc.index))
+                    vol[t] = vc
                 missing.remove(t)
                 print(f"Retried {t}: OK")
         except Exception as e:
@@ -365,6 +521,7 @@ def _fetch(tickers, yf, convert=None, **window):
     if missing:
         print(f"WARNING: no data for {missing}")
     close = close.drop(columns=[t for t in missing if t in close.columns])
+    _LAST_VOLUME = vol.reindex(columns=[c for c in close.columns if c in vol.columns]) if not vol.empty else vol
     if (TO_USD if convert is None else convert) and not close.empty:
         close = convert_to_usd(close, yf)
     return close, missing
@@ -432,6 +589,70 @@ GLOBAL_PRESETS = {
 }
 
 
+_LAST_VOLUME = pd.DataFrame()
+_VOL_CACHE = {}
+
+
+def _volume_path():
+    return os.path.join(DATA_DIR, "volume.csv" if PROFILE == "us" else f"volume_{PROFILE}.csv")
+
+
+def _save_volume(update=False):
+    """Store the volume captured by the last _fetch (merged into the saved file if update=True)."""
+    if _LAST_VOLUME is None or _LAST_VOLUME.empty:
+        return
+    path = _volume_path()
+    os.makedirs(DATA_DIR, exist_ok=True)
+    if update and os.path.exists(path):
+        merge_latest(pd.read_csv(path, index_col=0, parse_dates=True).sort_index(), _LAST_VOLUME).to_csv(path)
+    else:
+        _LAST_VOLUME.to_csv(path)
+    _VOL_CACHE.pop(path, None)
+
+
+def load_volume():
+    """Daily traded volume (shares) for the current market, or an empty frame if not downloaded yet."""
+    env = os.environ.get(f"ETF_VOLUME_CSV_{PROFILE.upper()}")
+    path = env or _volume_path()
+    if not os.path.exists(path):
+        return pd.DataFrame()
+    mt = os.path.getmtime(path)
+    hit = _VOL_CACHE.get(path)
+    if hit and hit[0] == mt:
+        return hit[1]
+    v = pd.read_csv(path, index_col=0, parse_dates=True).sort_index()
+    _VOL_CACHE[path] = (mt, v)
+    return v
+
+
+def volume_unit():
+    """Turnover threshold unit: Rs crore for Indian markets, US$ million otherwise."""
+    return (1e7, "₹ Cr") if CCY == "₹" else (1e6, "$ M")
+
+
+# rule(vol, px, value, days) -> bool frame
+VOLUME_RULES = {
+    "Avg daily turnover above (value)": lambda v, p, x, d: (v * p).rolling(d, min_periods=max(5, d // 2)).mean() > x * volume_unit()[0],
+    "Avg daily volume above (shares)": lambda v, p, x, d: v.rolling(d, min_periods=max(5, d // 2)).mean() > x,
+    "Volume above N-day average (x times)": lambda v, p, x, d: v > max(x, 0) * v.rolling(d, min_periods=max(5, d // 2)).mean().shift(1),
+}
+
+
+def volume_ok(px, cfg):
+    """Volume filter for the tickers in px. Tickers with no volume data (e.g. indices) pass."""
+    if not cfg.volume_rule:
+        return pd.DataFrame(True, index=px.index, columns=px.columns)
+    vol = load_volume()
+    out = pd.DataFrame(True, index=px.index, columns=px.columns)
+    have = [t for t in px.columns if t in vol.columns]
+    if have:
+        v = vol[have].reindex(px.index)
+        v = v.where(v > 0)                      # Yahoo uses 0 for missing volume
+        ok = VOLUME_RULES[cfg.volume_rule](v, px[have], float(cfg.volume_value), int(cfg.volume_days))
+        out[have] = ok.fillna(False).astype(bool)
+    return out
+
+
 def merge_latest(old, new):
     """Overwrite/append the newest bars onto cached history."""
     if old is None or old.empty:
@@ -456,6 +677,7 @@ def quick_update_prices():
     new, _ = _fetch(base, yf, period="5d")
     if not new.empty:
         merge_latest(old, new).to_csv(cache)
+        _save_volume(update=True)
     meta = custom_tickers()
     cp = _custom_prices_path()
     if meta and os.path.exists(cp):
@@ -950,11 +1172,12 @@ def load_prices(data_dir=None, refresh=False, csv_path=None):
         if CASH_FALLBACK:
             base.add(CASH_FALLBACK)
         print(f"Downloading {len(base)} tickers from Yahoo Finance ...")
-        close, _ = _fetch(base, yf)
+        close, _ = _fetch(base, yf, start=PROFILES[PROFILE].get("download_start", "2005-01-01"))
         if close.empty:
             sys.exit("Download failed - check your internet connection and try again.")
         os.makedirs(data_dir, exist_ok=True)
         close.to_csv(cache)
+        _save_volume()
         print(f"Saved {close.shape[0]} days x {close.shape[1]} tickers to {cache}")
         meta = custom_tickers()
         if meta:                                     # refresh your added tickers too
@@ -1143,6 +1366,8 @@ def compute_signals(close, cfg):
     if cfg.use_rs and BENCHMARK in close.columns:
         ratio = px.div(close[BENCHMARK], axis=0)
         eligible &= RS_RULES[cfg.rs_rule](ratio).fillna(False).astype(bool)
+    if cfg.volume_rule:
+        eligible &= volume_ok(px, cfg)
     exit_flag = EXIT_CONDITIONS[cfg.exit_condition](ind).fillna(False).astype(bool)
     rank = score.rank(axis=1, ascending=False, method="first")  # 1 = best
     return px, score, rank, eligible, exit_flag
