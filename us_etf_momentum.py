@@ -203,6 +203,44 @@ PROFILES["india_index"] = dict(
     default_start="2015-01-01", bench_name="NIFTY 500")
 CCY = "$"
 
+
+# --------------------------------------------------------------------------
+# Safe cache files: atomic writes (no half-written CSVs if two sessions save at once)
+# and self-healing reads (a corrupt cache is deleted and re-downloaded instead of crashing).
+# --------------------------------------------------------------------------
+def _save_csv(df, path, **kw):
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.{id(df)}.tmp"
+    df.to_csv(tmp, **kw)
+    os.replace(tmp, path)
+
+
+def _read_ts(path):
+    """Read a dated cache CSV; returns an empty frame (and removes the file) if it is corrupt."""
+    try:
+        return pd.read_csv(path, index_col=0, parse_dates=True).sort_index()
+    except Exception as e:
+        print(f"Cache file {path} is unreadable ({e}) - deleting it, it will be re-downloaded")
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return pd.DataFrame()
+
+
+def _read_plain(path, **kw):
+    try:
+        return pd.read_csv(path, **kw)
+    except Exception as e:
+        print(f"Cache file {path} is unreadable ({e}) - deleting it")
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return None
+
 # --------------------------------------------------------------------------
 # US STOCKS profile: S&P 500 constituents (list loaded from Wikipedia at runtime, cached; S&P 100 fallback)
 # NOTE: uses TODAY's members for the whole backtest -> survivorship bias (results look better than reality).
@@ -227,7 +265,7 @@ def load_sp500_list(refresh=False, data_dir=None):
                           "Name": tbl["Security"].astype(str), "Sector": tbl["GICS Sector"].astype(str)})
         if len(d) > 400:
             os.makedirs(data_dir, exist_ok=True)
-            d.to_csv(path, index=False)
+            _save_csv(d, path, index=False)
             return d
     except Exception as e:
         print(f"S&P 500 list download failed ({e}); using the S&P 100 fallback list")
@@ -271,7 +309,7 @@ def load_nse_index_list(index="Nifty 500", refresh=False, data_dir=None):
                               "Name": t.get("Company Name", t["Symbol"]).astype(str).str.strip(),
                               "Sector": t.get("Industry", pd.Series(["Other"] * len(t))).astype(str).str.strip()})
             os.makedirs(data_dir, exist_ok=True)
-            d.to_csv(path, index=False)
+            _save_csv(d, path, index=False)
             return d
         except Exception as e:
             print(f"{index} list from {host} failed: {e}")
@@ -337,7 +375,7 @@ def load_nse_all_equities(refresh=False, data_dir=None):
             d = pd.DataFrame({"Ticker": tick, "Name": t["NAME OF COMPANY"].astype(str).str.strip(),
                               "Sector": [sector.get(x, "Other (outside Nifty 500)") for x in tick]})
             os.makedirs(data_dir, exist_ok=True)
-            d.to_csv(path, index=False)
+            _save_csv(d, path, index=False)
             return d
         except Exception as e:
             print(f"NSE equity list from {url} failed: {e}")
@@ -604,9 +642,9 @@ def _save_volume(update=False):
     path = _volume_path()
     os.makedirs(DATA_DIR, exist_ok=True)
     if update and os.path.exists(path):
-        merge_latest(pd.read_csv(path, index_col=0, parse_dates=True).sort_index(), _LAST_VOLUME).to_csv(path)
+        _save_csv(merge_latest(_read_ts(path), _LAST_VOLUME), path)
     else:
-        _LAST_VOLUME.to_csv(path)
+        _save_csv(_LAST_VOLUME, path)
     _VOL_CACHE.pop(path, None)
 
 
@@ -620,7 +658,7 @@ def load_volume():
     hit = _VOL_CACHE.get(path)
     if hit and hit[0] == mt:
         return hit[1]
-    v = pd.read_csv(path, index_col=0, parse_dates=True).sort_index()
+    v = _read_ts(path)
     _VOL_CACHE[path] = (mt, v)
     return v
 
@@ -672,19 +710,21 @@ def quick_update_prices():
     cache = os.path.join(DATA_DIR, "prices.csv" if PROFILE == "us" else f"prices_{PROFILE}.csv")
     if not os.path.exists(cache):
         return load_prices(refresh=True)
-    old = pd.read_csv(cache, index_col=0, parse_dates=True).sort_index()
+    old = _read_ts(cache)
+    if old.empty:                                   # cache was corrupt -> full download
+        return load_prices(refresh=True)
     base = [c for c in old.columns]
     new, _ = _fetch(base, yf, period="5d")
     if not new.empty:
-        merge_latest(old, new).to_csv(cache)
+        _save_csv(merge_latest(old, new), cache)
         _save_volume(update=True)
     meta = custom_tickers()
     cp = _custom_prices_path()
     if meta and os.path.exists(cp):
-        oldc = pd.read_csv(cp, index_col=0, parse_dates=True).sort_index()
+        oldc = _read_ts(cp)
         newc, _ = _fetch(list(meta), yf, period="5d")
         if not newc.empty:
-            merge_latest(oldc, newc).to_csv(cp)
+            _save_csv(merge_latest(oldc, newc), cp)
     return load_prices()
 
 
@@ -692,16 +732,16 @@ def quick_update_global(symbols):
     """Fast update of the last few days for global symbols (no currency conversion)."""
     import yfinance as yf
     path = os.path.join(DATA_DIR, "global_prices.csv")
-    old = pd.read_csv(path, index_col=0, parse_dates=True).sort_index() if os.path.exists(path) else pd.DataFrame()
+    old = _read_ts(path) if os.path.exists(path) else pd.DataFrame()
     missing = [x for x in symbols if x not in old.columns]
     if missing:
         load_global(missing)
-        old = pd.read_csv(path, index_col=0, parse_dates=True).sort_index()
+        old = _read_ts(path)
     new, _ = _fetch(list(symbols), yf, convert=False, period="5d")
     if not new.empty:
         new.index = pd.to_datetime(new.index).tz_localize(None) if getattr(new.index, "tz", None) else new.index
         os.makedirs(DATA_DIR, exist_ok=True)
-        merge_latest(old, new).to_csv(path)
+        _save_csv(merge_latest(old, new), path)
 
 
 # --------------------------------------------------------------------------
@@ -813,7 +853,7 @@ def fetch_nse_etf_list(refresh=False, data_dir=None):
                          "Underlying": "REIT / InvIT", "Category": "REIT / InvIT"})
     df = pd.concat([df, reit[~reit.Symbol.isin(df.Symbol)]], ignore_index=True)
     os.makedirs(data_dir, exist_ok=True)
-    df.to_csv(path, index=False)
+    _save_csv(df, path, index=False)
     return df
 
 
@@ -832,7 +872,7 @@ def save_etf_list_upload(df_up, data_dir=None):
                          "Underlying": "REIT / InvIT", "Category": "REIT / InvIT"})
     df = pd.concat([df, reit[~reit.Symbol.isin(df.Symbol)]], ignore_index=True).drop_duplicates("Symbol")
     os.makedirs(data_dir, exist_ok=True)
-    df.to_csv(os.path.join(data_dir, "nse_etf_list.csv"), index=False)
+    _save_csv(df, os.path.join(data_dir, "nse_etf_list.csv"), index=False)
     return df
 
 
@@ -844,8 +884,8 @@ def load_india_all(symbols, refresh=False, quick=False, data_dir=None):
     if os.environ.get("INDIA_ALL_CLOSE_CSV"):
         return (pd.read_csv(os.environ["INDIA_ALL_CLOSE_CSV"], index_col=0, parse_dates=True),
                 pd.read_csv(os.environ["INDIA_ALL_VOLUME_CSV"], index_col=0, parse_dates=True))
-    close = pd.read_csv(pc, index_col=0, parse_dates=True) if os.path.exists(pc) and not refresh else pd.DataFrame()
-    vol = pd.read_csv(pv, index_col=0, parse_dates=True) if os.path.exists(pv) and not refresh else pd.DataFrame()
+    close = _read_ts(pc) if os.path.exists(pc) and not refresh else pd.DataFrame()
+    vol = _read_ts(pv) if os.path.exists(pv) and not refresh else pd.DataFrame()
     tick = [f"{x}.NS" for x in symbols]
     need = [t for t in tick if t not in close.columns]
     import yfinance as yf
@@ -884,8 +924,8 @@ def load_india_all(symbols, refresh=False, quick=False, data_dir=None):
             changed = True
     if changed:
         os.makedirs(data_dir, exist_ok=True)
-        close.sort_index().to_csv(pc)
-        vol.sort_index().to_csv(pv)
+        _save_csv(close.sort_index(), pc)
+        _save_csv(vol.sort_index(), pv)
     return close, vol
 
 
@@ -1080,7 +1120,7 @@ def load_global(symbols, refresh=False, data_dir=None):
     csv = os.environ.get("GLOBAL_PRICES_CSV")
     if csv:
         return pd.read_csv(csv, index_col=0, parse_dates=True).sort_index()
-    have = pd.read_csv(path, index_col=0, parse_dates=True).sort_index() if os.path.exists(path) else pd.DataFrame()
+    have = _read_ts(path) if os.path.exists(path) else pd.DataFrame()
     need = sorted(set(symbols) if refresh else set(symbols) - set(have.columns))
     if need:
         import yfinance as yf
@@ -1091,7 +1131,7 @@ def load_global(symbols, refresh=False, data_dir=None):
             have = have.drop(columns=[c for c in new.columns if c in have.columns]) if not have.empty else have
             have = new if have.empty else have.join(new, how="outer")
             os.makedirs(data_dir, exist_ok=True)
-            have.sort_index().to_csv(path)
+            _save_csv(have.sort_index(), path)
     return have
 
 
@@ -1130,10 +1170,10 @@ def add_custom_tickers(entries):
     if added:
         os.makedirs(DATA_DIR, exist_ok=True)
         path = _custom_prices_path()
-        old = pd.read_csv(path, index_col=0, parse_dates=True) if os.path.exists(path) else pd.DataFrame()
+        old = _read_ts(path) if os.path.exists(path) else pd.DataFrame()
         old = old.drop(columns=[c for c in added if c in old.columns])
         merged = new[added] if old.empty else old.join(new[added], how="outer")
-        merged.to_csv(path)
+        _save_csv(merged, path)
         meta = custom_tickers()
         for t in added:
             meta[t] = list(entries[t])
@@ -1160,10 +1200,11 @@ def load_prices(data_dir=None, refresh=False, csv_path=None):
         return df.sort_index()
     data_dir = data_dir or DATA_DIR
     cache = os.path.join(data_dir, "prices.csv" if PROFILE == "us" else f"prices_{PROFILE}.csv")
+    close = pd.DataFrame()
     if os.path.exists(cache) and not refresh:
         print(f"Loading cached prices from {cache} (use --refresh to update)")
-        close = pd.read_csv(cache, index_col=0, parse_dates=True).sort_index()
-    else:
+        close = _read_ts(cache)                      # empty if the file was corrupt (it is deleted)
+    if close.empty:
         try:
             import yfinance as yf
         except ImportError:
@@ -1176,7 +1217,7 @@ def load_prices(data_dir=None, refresh=False, csv_path=None):
         if close.empty:
             sys.exit("Download failed - check your internet connection and try again.")
         os.makedirs(data_dir, exist_ok=True)
-        close.to_csv(cache)
+        _save_csv(close, cache)
         _save_volume()
         print(f"Saved {close.shape[0]} days x {close.shape[1]} tickers to {cache}")
         meta = custom_tickers()
@@ -1184,7 +1225,7 @@ def load_prices(data_dir=None, refresh=False, csv_path=None):
             add_custom_tickers({t: tuple(v) for t, v in meta.items()})
     cp = _custom_prices_path()
     if os.path.exists(cp):
-        extra = pd.read_csv(cp, index_col=0, parse_dates=True).sort_index()
+        extra = _read_ts(cp)
         extra = extra[[c for c in extra.columns if c not in close.columns]]
         if not extra.empty:
             close = close.join(extra, how="left")

@@ -128,8 +128,8 @@ def fetch_fund_list(refresh=False, data_dir=None, fetcher=None):
     data_dir = data_dir or DATA_DIR
     path = os.path.join(data_dir, "amfi_list_v2.csv")
     if os.path.exists(path) and not refresh:
-        cached = pd.read_csv(path, dtype={"Code": str})
-        if _valid_list(cached):
+        cached = eng._read_plain(path, dtype={"Code": str})
+        if cached is not None and _valid_list(cached):
             return cached
     problems = []
     for url in AMFI_URLS:
@@ -143,7 +143,7 @@ def fetch_fund_list(refresh=False, data_dir=None, fetcher=None):
             df = parse_amfi(text)
             if _valid_list(df):
                 os.makedirs(data_dir, exist_ok=True)
-                df.to_csv(path, index=False)
+                eng._save_csv(df, path, index=False)
                 return df
             problems.append(f"{url}: unexpected content ({len(df)} rows parsed; starts with "
                             f"{text[:120]!r})")
@@ -178,7 +178,7 @@ def load_navs(codes, refresh=False, data_dir=None, fetcher=None, progress=None, 
     path = os.path.join(data_dir, "mf_nav.csv")
     if os.environ.get("MF_NAV_CSV"):
         return pd.read_csv(os.environ["MF_NAV_CSV"], index_col=0, parse_dates=True)
-    have = pd.read_csv(path, index_col=0, parse_dates=True) if os.path.exists(path) else pd.DataFrame()
+    have = eng._read_ts(path) if os.path.exists(path) else pd.DataFrame()
     have.columns = [str(c) for c in have.columns]
     codes = [str(c) for c in codes]
     need = codes if refresh else [c for c in codes if c not in have.columns]
@@ -209,7 +209,7 @@ def load_navs(codes, refresh=False, data_dir=None, fetcher=None, progress=None, 
             new = pd.DataFrame(got)
             have = eng.merge_latest(have, new) if not have.empty else new.sort_index()
             os.makedirs(data_dir, exist_ok=True)
-            have.to_csv(path)
+            eng._save_csv(have, path)
     return have[[c for c in codes if c in have.columns]]
 
 
